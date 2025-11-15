@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Elephant Corridors — Demo</title>
+<style>
+  :root{
+    --tile-size:64px;
+    --board-gap:6px;
+    --ui-h:150px;
+  }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto; background:#0b3a2b; color:#fff; display:flex; flex-direction:column; align-items:center; gap:12px; padding:12px; }
+  .game-wrap { display:flex; gap:18px; align-items:flex-start; max-width:1200px; width:100%; }
+  .board-pane { position:relative; width: calc(var(--tile-size)*9 + var(--board-gap)*8); }
+  .board-bg { position:absolute; inset:0; z-index:0; background-size:cover; border-radius:10px; overflow:hidden; box-shadow: 0 6px 18px rgba(0,0,0,0.6); }
+  .grid { position:relative; z-index:1; display:grid; grid-template-columns: repeat(9, var(--tile-size)); grid-template-rows: repeat(9, var(--tile-size)); gap:var(--board-gap); padding:12px; background:transparent; }
+  .cell { width:var(--tile-size); height:var(--tile-size); border-radius:8px; position:relative; transform-style:preserve-3d; perspective:800px; }
+  .tile-face, .tile-back { position:absolute; inset:0; backface-visibility:hidden; background-size:cover; border-radius:8px; transition: transform 320ms ease; box-shadow: 0 3px 6px rgba(0,0,0,0.45); }
+  .tile-face { transform: rotateX(0deg) translateZ(0); }
+  .tile-back { transform: rotateX( -90deg ); }
+  .flip .tile-face { transform: rotateX(180deg) translateZ(0); }
+  .flip .tile-back { transform: rotateX(0deg); }
+  .piece { position:absolute; width:42px; height:42px; transform:translate(-50%,-50%); pointer-events:none; transition: left 320ms ease, top 320ms ease; z-index:10; }
+  .ui { width:360px; background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(0,0,0,0.12)); padding:12px; border-radius:10px; box-shadow:0 6px 18px rgba(0,0,0,0.5); }
+  .ui h3 { margin:4px 0 8px 0; font-size:18px; color:#fff; }
+  .status { font-size:14px; margin:8px 0; min-height:60px; }
+  .controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button { background:#2e7d59; color:#fff; padding:8px 10px; border:0; border-radius:8px; cursor:pointer; }
+  .small { padding:6px 8px; font-size:13px; }
+  .dice { font-weight:700; font-size:22px; padding:10px 14px; background:#2b5f49; border-radius:8px; }
+  .players-list { display:flex; gap:8px; flex-direction:column; margin-top:8px; }
+  .player-row { display:flex; gap:8px; align-items:center; }
+  .signs { margin-top:8px; font-size:13px; color:#eee; }
+  .legend { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .legend img { width:28px; height:28px; border-radius:6px; }
+  .overlayMsg { position:absolute; left:0; right:0; top:0; bottom:0; display:flex; align-items:center; justify-content:center; z-index:40; pointer-events:none; }
+  .score { font-size:13px; color:#fffb; }
+</style>
+</head>
+<body>
+  <h1>Elephant Corridors — Demo</h1>
+
+  <div class="game-wrap">
+    <div class="board-pane">
+      <div id="boardBg" class="board-bg"></div>
+      <div id="grid" class="grid" ></div>
+
+      <!-- pieces layered over grid -->
+      <img id="piece-red" class="piece" src="" style="display:none" />
+      <img id="piece-yellow" class="piece" src="" style="display:none" />
+      <img id="piece-blue" class="piece" src="" style="display:none" />
+      <img id="piece-orange" class="piece" src="" style="display:none" />
+
+      <div id="overlay" class="overlayMsg"></div>
+    </div>
+
+    <div class="ui">
+      <h3>Controls & Game Info</h3>
+      <div class="status" id="status">Loading...</div>
+
+      <div class="controls">
+        <button id="rollBtn">Roll Die</button>
+        <div class="dice" id="dice">-</div>
+        <select id="dirSelect">
+          <option value="up">Up</option>
+          <option value="down">Down</option>
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+        </select>
+        <button id="moveBtn" class="small">Move</button>
+        <button id="resetBtn" class="small">Reset Game</button>
+      </div>
+
+      <div class="players-list" id="playersList"></div>
+
+      <div class="signs">
+        <strong>Start / Target:</strong>
+        <div id="signboards"></div>
+      </div>
+
+      <div class="legend" id="legend"></div>
+    </div>
+  </div>
+
+<script>
+/*
+ Elephant Corridors - HTML Demo
+ - Edit ASSET_BASE if you host elsewhere.
+ - Edit tileCounts below to change distribution.
+ - Movement rules and many behaviours are implemented as described in the chat.
+*/
+
+const ASSET_BASE = 'https://raw.githubusercontent.com/venborne/Elephant-Corridors-Game/refs/heads/main/';
+
+// Map of filenames you've provided
+const ASSETS = {
+  board: ASSET_BASE + 'board3.jpg',
+  front: ASSET_BASE + 'frontTile.png',
+  green1: ASSET_BASE + 'g1.png',
+  green2: ASSET_BASE + 'g3.png',
+  green3: ASSET_BASE + 'g4.png',
+  hill: ASSET_BASE + 'hill.png',
+  yellow1: ASSET_BASE + 'y1.png',
+  yellow2: ASSET_BASE + 'y2.png',
+  red1: ASSET_BASE + 'r1.png',
+  red2: ASSET_BASE + 'r2.png',
+  red3: ASSET_BASE + 'r3.png',
+  piece_red: ASSET_BASE + 'red.png',
+  piece_yellow: ASSET_BASE + 'yellow.png',
+  piece_blue: ASSET_BASE + 'blue.png',
+  piece_orange: ASSET_BASE + 'orange.png'
+};
+
+/* -- CONFIG: change counts if you want a different distribution -- */
+const tileCounts = {
+  green: 40,   // g1,g3,g4 mixed
+  yellow: 5,   // y1,y2 (bonus)
+  red: 34,     // r1,r2,r3 (danger sends to start)
+  hill: 2      // hill reveals line
+};
+// IMPORTANT: ensure sum(tileCounts) == 81
+const BOARD_N = 9;
+const TOTAL_TILES = BOARD_N * BOARD_N;
+{
+  const sum = tileCounts.green + tileCounts.yellow + tileCounts.red + tileCounts.hill;
+  if (sum !== TOTAL_TILES) {
+    console.warn('Tile counts do not sum to 81. Current sum:', sum);
+  }
+}
+
+/* -- Rivers & start/target names -- */
+const REGIONS = {
+  north: {startName: 'Rajaji NP', targetName: 'Ganga River'},
+  east:  {startName: 'Kaziranga', targetName: 'Brahmaputra'},
+  south: {startName: 'Bandipur', targetName: 'Kabini River'},
+  west:  {startName: 'Tadoba', targetName: 'Tadoba Lake'}
+};
+
+/* -- Players: start positions chosen clockwise in corners -- */
+const players = [
+  { id:'red', color:'red', pieceAsset:ASSETS.piece_red, start: {r:0,c:8}, side:'north', laps:0 },
+  { id:'yellow', color:'yellow', pieceAsset:ASSETS.piece_yellow, start: {r:8,c:8}, side:'east', laps:0 },
+  { id:'blue', color:'blue', pieceAsset:ASSETS.piece_blue, start: {r:8,c:0}, side:'south', laps:0 },
+  { id:'orange', color:'orange', pieceAsset:ASSETS.piece_orange, start: {r:0,c:0}, side:'west', laps:0 }
+];
+
+let gridEl = document.getElementById('grid');
+let boardBg = document.getElementById('boardBg');
+let statusEl = document.getElementById('status');
+let diceEl = document.getElementById('dice');
+let rollBtn = document.getElementById('rollBtn');
+let moveBtn = document.getElementById('moveBtn');
+let dirSelect = document.getElementById('dirSelect');
+let resetBtn = document.getElementById('resetBtn');
+let overlay = document.getElementById('overlay');
+let playersList = document.getElementById('playersList');
+let signboards = document.getElementById('signboards');
+let legend = document.getElementById('legend');
+
+boardBg.style.backgroundImage = `url('${ASSETS.board}')`;
+
+/* Preload assets */
+const imageCache = {};
+const preloadList = Object.values(ASSETS);
+let loadedCount = 0;
+preloadList.forEach(url => {
+  const img = new Image();
+  img.onload = () => { imageCache[url]=img; loadedCount++; if (loadedCount===preloadList.length) initGame(); };
+  img.onerror = () => { console.warn('Asset failed to load:', url); loadedCount++; if (loadedCount===preloadList.length) initGame(); };
+  img.src = url;
+});
+
+/* Data structures */
+let cells = []; // array of 81 objects {type:'green'|'red'|'yellow'|'hill', imgUrl:..., id, el}
+let pieces = {}; // players' runtime positions {id: {r,c,el,...}}
+let currentPlayerIndex = 0;
+let currentRoll = null;
+let waitingForMove = false;
+let animating = false;
+let rngSeed = Date.now();
+
+/* Helper: shuffle array */
+function shuffle(a){
+  for(let i=a.length-1;i>0;i--){
+    let j=Math.floor(Math.random()*(i+1));
+    [a[i],a[j]]=[a[j],a[i]];
+  }
+  return a;
+}
+
+/* Build tile pool according to tileCounts */
+function buildTilePool(){
+  const pool = [];
+  for(let i=0;i<tileCounts.green;i++){
+    // distribute among three green variations
+    const g = (i % 3 === 0) ? ASSETS.green1 : ((i % 3 === 1) ? ASSETS.green2 : ASSETS.green3);
+    pool.push({type:'green', img:g});
+  }
+  for(let i=0;i<tileCounts.yellow;i++){
+    const y = (i % 2 === 0) ? ASSETS.yellow1 : ASSETS.yellow2;
+    pool.push({type:'yellow', img:y});
+  }
+  for(let i=0;i<tileCounts.red;i++){
+    const r = (i % 3 === 0) ? ASSETS.red1 : ((i % 3 === 1) ? ASSETS.red2 : ASSETS.red3);
+    pool.push({type:'red', img:r});
+  }
+  for(let i=0;i<tileCounts.hill;i++){
+    pool.push({type:'hill', img:ASSETS.hill});
+  }
+  if(pool.length !== TOTAL_TILES) console.warn('Pool mismatch', pool.length);
+  return shuffle(pool);
+}
+
+/* Create DOM grid */
+function createGrid(){
+  gridEl.innerHTML = '';
+  cells = [];
+  const pool = buildTilePool();
+  for(let r=0;r<BOARD_N;r++){
+    for(let c=0;c<BOARD_N;c++){
+      const idx = r*BOARD_N + c;
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.r = r; cell.dataset.c = c;
+      const face = document.createElement('div');
+      face.className = 'tile-face';
+      face.style.backgroundImage = `url('${ASSETS.front}')`;
+      const back = document.createElement('div');
+      back.className = 'tile-back';
+      // assign tile type and image from pool
+      const tileInfo = pool[idx];
+      back.style.backgroundImage = `url('${tileInfo.img}')`;
+      cell.appendChild(face);
+      cell.appendChild(back);
+
+      gridEl.appendChild(cell);
+      cells.push({id:idx, r, c, type:tileInfo.type, img:tileInfo.img, el:cell, faceEl:face, backEl:back});
+    }
+  }
+}
+
+/* Utilities to get cell by r,c */
+function cellAt(r,c){
+  if(r<0 || r>=BOARD_N || c<0 || c>=BOARD_N) return null;
+  return cells[r*BOARD_N + c];
+}
+
+/* Setup pieces UI */
+function createPieces(){
+  pieces = {};
+  players.forEach(pl => {
+    const el = document.getElementById('piece-' + pl.id);
+    el.src = pl.pieceAsset;
+    el.style.display = 'block';
+    pieces[pl.id] = {
+      r: pl.start.r, c: pl.start.c, el, id:pl.id, laps:0
+    };
+    // set initial position absolute inside board pane
+    movePieceVisual(pl.id, pl.start.r, pl.start.c, true);
+  });
+}
+
+/* Move piece visually to cell center */
+function movePieceVisual(playerId, r, c, instant=false){
+  const p = pieces[playerId];
+  const cell = cellAt(r,c);
+  if(!cell) {
+    // off-board exit -> temporarily place at edge
+    // position at outside border near appropriate row/col
+    // we'll hide piece and show overlay momentarily
+    p.el.style.opacity = 0;
+    return;
+  }
+  const rect = gridEl.getBoundingClientRect();
+  const cellRect = cell.el.getBoundingClientRect();
+  // calculate relative to board-pane
+  const boardRect = gridEl.getBoundingClientRect();
+  const left = (cellRect.left - boardRect.left) + (cellRect.width/2);
+  const top  = (cellRect.top  - boardRect.top)  + (cellRect.height/2);
+  p.el.style.left = left + 'px';
+  p.el.style.top = top + 'px';
+  p.el.style.transform = 'translate(-50%,-50%)';
+  p.el.style.opacity = 1;
+}
+
+/* Flip animation: reveal then flip back.
+   Returns a Promise resolved after animation finishes.
+*/
+function flipCellTemporarily(cellObj, revealMs=900){
+  return new Promise(res => {
+    const el = cellObj.el;
+    el.classList.add('flip');
+    setTimeout(()=> {
+      el.classList.remove('flip');
+      setTimeout(res, 220); // allow back flip smoothing
+    }, revealMs);
+  });
+}
+
+/* Hill: reveal along the straight line towards player's target side */
+async function revealHillLine(cell, player){
+  // Determine direction towards player's target (opposite side)
+  // For each side: north -> target is south (down), east -> left (west), south -> up, west -> right
+  let dir;
+  const side = player.side;
+  if(side === 'north') dir = 'down';
+  if(side === 'east') dir = 'left';
+  if(side === 'south') dir = 'up';
+  if(side === 'west') dir = 'right';
+
+  const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+  const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+
+  let r = cell.r, c = cell.c;
+  const revealMs = 800;
+  while(true){
+    r += dr; c += dc;
+    const next = cellAt(r,c);
+    if(!next) break;
+    // show flip
+    await flipCellTemporarily(next, revealMs);
+  }
+}
+
+/* Game logic helpers */
+function currentPlayer(){ return players[currentPlayerIndex]; }
+function currentPlayerState(){ return pieces[currentPlayer().id]; }
+
+function updateUI(){
+  const pl = currentPlayer();
+  statusEl.innerHTML = `<strong>Current:</strong> ${pl.id.toUpperCase()} (${pl.side}) — Laps: ${pieces[pl.id].laps}/3`;
+  diceEl.textContent = currentRoll ? currentRoll : '-';
+  // players list
+  playersList.innerHTML = '';
+  players.forEach(p => {
+    const row = document.createElement('div'); row.className='player-row';
+    row.innerHTML = `<img src="${p.pieceAsset}" style="width:28px;height:28px;border-radius:6px;margin-right:8px;"> <div><strong>${p.id}</strong> — Laps: ${pieces[p.id].laps}</div>`;
+    playersList.appendChild(row);
+  });
+  // signboards
+  signboards.innerHTML = '';
+  const sN = document.createElement('div'); sN.textContent = `North: ${REGIONS.north.startName} → ${REGIONS.north.targetName}`;
+  const sE = document.createElement('div'); sE.textContent = `East: ${REGIONS.east.startName} → ${REGIONS.east.targetName}`;
+  const sS = document.createElement('div'); sS.textContent = `South: ${REGIONS.south.startName} → ${REGIONS.south.targetName}`;
+  const sW = document.createElement('div'); sW.textContent = `West: ${REGIONS.west.startName} → ${REGIONS.west.targetName}`;
+  signboards.appendChild(sN); signboards.appendChild(sE); signboards.appendChild(sS); signboards.appendChild(sW);
+
+  // legend small previews
+  legend.innerHTML = `
+    <div style="display:flex;gap:6px;align-items:center"><img src="${ASSETS.green1}"><span>Green - safe</span></div>
+    <div style="display:flex;gap:6px;align-items:center"><img src="${ASSETS.yellow1}"><span>Yellow - bonus (extra turn)</span></div>
+    <div style="display:flex;gap:6px;align-items:center"><img src="${ASSETS.red1}"><span>Red - danger (back to start)</span></div>
+    <div style="display:flex;gap:6px;align-items:center"><img src="${ASSETS.hill}"><span>Hill - reveals line</span></div>
+  `;
+}
+
+/* Rolling die */
+function rollDie(){
+  if(animating) return;
+  currentRoll = Math.floor(Math.random()*6)+1;
+  diceEl.textContent = currentRoll;
+  return currentRoll;
+}
+
+/* Validate a chosen straight-line direction for current roll.
+   Conditions:
+   - For k steps, each intermediate must be inside board unless final step is EXACT off-board (lap).
+   - If the move would step offboard earlier than step k, it's invalid.
+*/
+function validateDirectionForRoll(r,c,dir,steps, player){
+  const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+  const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+  let cr = r, cc = c;
+  for(let s=1;s<=steps;s++){
+    const nr = cr + dr, nc = cc + dc;
+    if(s < steps){
+      // intermediate step must be on board
+      if(nr < 0 || nr >= BOARD_N || nc < 0 || nc >= BOARD_N) return false;
+    } else {
+      // final step may either be on board (landing) or exactly one step off-board -> lap
+      // But if final step is off-board it's only valid if it exits opposite side.
+      if(nr < 0 || nr >= BOARD_N || nc < 0 || nc >= BOARD_N){
+        // check direction matches target side for this player
+        const side = player.side;
+        // define allowed exit directions for each side (player must move toward opposite side to exit)
+        const exitDir = (side === 'north' ? 'down' : side === 'east' ? 'left' : side === 'south' ? 'up' : 'right');
+        if(dir !== exitDir) return false;
+        // final step off-board ok
+      }
+    }
+    cr = nr; cc = nc;
+  }
+  return true;
+}
+
+/* Apply move: animate step-by-step. Returns Promise resolved with result object:
+   {endedOn: 'green'|'yellow'|'red'|'hill'|'exit', landedR, landedC, lapCompleted:boolean}
+*/
+async function applyMove(player, steps, dir){
+  const pstate = pieces[player.id];
+  let r = pstate.r, c = pstate.c;
+  const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+  const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+
+  animating = true;
+  for(let s=1;s<=steps;s++){
+    const nr = r + dr, nc = c + dc;
+    // stepping off-board?
+    if(nr < 0 || nr >= BOARD_N || nc < 0 || nc >= BOARD_N){
+      // if final step exactly off-board, mark lap completed
+      if(s === steps){
+        // lap complete!
+        pieces[player.id].laps = (pieces[player.id].laps || 0) + 1;
+        updateUI();
+        // hide piece temporarily (offboard)
+        movePieceVisual(player.id, nr, nc); // will hide
+        animating = false;
+        // respawn after short delay
+        await new Promise(rp => setTimeout(rp, 600));
+        // respawn at start
+        pieces[player.id].r = player.start.r;
+        pieces[player.id].c = player.start.c;
+        movePieceVisual(player.id, player.start.r, player.start.c);
+        return {endedOn:'exit', lapCompleted:true};
+      } else {
+        // invalid but should not occur due to validation
+        animating = false;
+        return {endedOn:'invalid'};
+      }
+    }
+    // move one step
+    pieces[player.id].r = nr; pieces[player.id].c = nc;
+    movePieceVisual(player.id, nr, nc);
+    // wait a bit for motion
+    await new Promise(rp => setTimeout(rp, 220));
+    r = nr; c = nc;
+  }
+
+  // landed on board cell
+  const landedCell = cellAt(r,c);
+  // reveal tile temporarily
+  await flipCellTemporarily(landedCell, 900);
+
+  // After reveal it flips back. But we must check type
+  const type = landedCell.type;
+  // If another player is currently at this tile (their r,c) -> extra turn
+  const otherPlayerHere = players.find(pl => {
+    if(pl.id === player.id) return false;
+    const ps = pieces[pl.id];
+    return ps.r === r && ps.c === c;
+  });
+
+  if(type === 'green'){
+    animating = false;
+    return {endedOn:'green', landedR:r, landedC:c, extra:!!otherPlayerHere};
+  }
+  if(type === 'yellow'){
+    animating = false;
+    return {endedOn:'yellow', landedR:r, landedC:c, extra:true};
+  }
+  if(type === 'red'){
+    // send player back to start immediately
+    await new Promise(rp => setTimeout(rp, 300));
+    pieces[player.id].r = player.start.r;
+    pieces[player.id].c = player.start.c;
+    movePieceVisual(player.id, player.start.r, player.start.c);
+    animating = false;
+    return {endedOn:'red', landedR:r, landedC:c};
+  }
+  if(type === 'hill'){
+    // reveal line towards river
+    await revealHillLine({r,c}, player);
+    animating = false;
+    return {endedOn:'hill', landedR:r, landedC:c, extra:false};
+  }
+  animating = false;
+  return {endedOn:'unknown', landedR:r, landedC:c};
+}
+
+/* Turn flow: roll -> choose direction -> move -> evaluate extra turn / next player */
+async function playerRollAndMove(){
+  if(animating) return;
+  const pl = currentPlayer();
+  if(!currentRoll) {
+    statusEl.textContent = 'Roll the die first.';
+    return;
+  }
+  const steps = currentRoll;
+  const dir = dirSelect.value;
+  const pstate = pieces[pl.id];
+
+  // validate direction
+  if(!validateDirectionForRoll(pstate.r, pstate.c, dir, steps, pl)){
+    alert('That direction is not valid for this roll (would step off the board prematurely or not toward your exit). Pick another direction.');
+    return;
+  }
+
+  // perform move
+  const res = await applyMove(pl, steps, dir);
+  currentRoll = null; diceEl.textContent='-';
+  updateUI();
+
+  if(res.endedOn === 'exit'){
+    // check if player reached 3 laps
+    if(pieces[pl.id].laps >= 3){
+      // player wins game
+      overlay.innerHTML = `<div style="background:rgba(0,0,0,0.6);padding:16px;border-radius:10px;"><h2>${pl.id.toUpperCase()} wins the game!</h2><p>Completed 3 journeys.</p></div>`;
+      // stop further actions
+      rollBtn.disabled = true; moveBtn.disabled = true;
+      return;
+    } else {
+      // the player gets to roll again after a short pause
+      displayTemp(`${pl.id.toUpperCase()} completed a journey! Laps: ${pieces[pl.id].laps}/3`, 1200);
+      // same player's turn again (as they respawn)
+      updateUI();
+      return;
+    }
+  }
+
+  if(res.endedOn === 'yellow' || res.extra){
+    displayTemp(`${pl.id.toUpperCase()} earned an extra turn!`, 900);
+    // same player remains current
+    updateUI();
+    return;
+  }
+  // else turn passes to next player
+  currentPlayerIndex = (currentPlayerIndex + 1) % players.length;
+  updateUI();
+}
+
+/* Utility show temporary floating message */
+function displayTemp(txt, ms=900){
+  overlay.innerHTML = `<div style="background:rgba(0,0,0,0.6);padding:10px 16px;border-radius:8px;">${txt}</div>`;
+  setTimeout(()=> overlay.innerHTML='', ms);
+}
+
+/* Reset / Init */
+function initGame(){
+  createGrid();
+  createPieces();
+  currentPlayerIndex = 0;
+  currentRoll = null;
+  updateUI();
+  rollBtn.disabled = false; moveBtn.disabled = false;
+}
+
+/* button events */
+rollBtn.addEventListener('click', ()=> {
+  if(animating) return;
+  const val = rollDie();
+  displayTemp(`Rolled ${val}`, 700);
+});
+
+moveBtn.addEventListener('click', ()=> {
+  playerRollAndMove();
+});
+
+resetBtn.addEventListener('click', ()=> {
+  // re-shuffle tiles and reset state
+  players.forEach(pl => { pieces[pl.id] = {...pieces[pl.id], r:pl.start.r, c:pl.start.c, laps:0}; });
+  initGame();
+  overlay.innerHTML = '';
+});
+
+updateUI();
+
+</script>
+</body>
+</html>
